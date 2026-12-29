@@ -18,6 +18,7 @@ var syntheticUserTurnPrefixes = []string{
 	// Append-only standing context blocks (date, goal, follow-through,
 	// state) are harness-written, never the operator's words.
 	"<standing-context",
+	"<one-shot-directive>",
 	// Legacy compaction wrapper, still present in older sessions.
 	"<conversation-checkpoint>",
 	"[system note]",

@@ -2059,6 +2059,11 @@ func dropSupersededStanding(messages []sessionstore.Message) []sessionstore.Mess
 	}
 	kept := messages[:0:0]
 	for i, message := range messages {
+		if message.StandingKind == "directive" {
+			// Spent one-shot directives drop first at any fold; the
+			// newest standing context blocks stay.
+			continue
+		}
 		if message.StandingKind != "" && newest[message.StandingKind] != i {
 			continue
 		}

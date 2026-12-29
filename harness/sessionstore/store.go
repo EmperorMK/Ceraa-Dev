@@ -126,8 +126,8 @@ type Message struct {
 	ToolResultPresent bool     `json:"tool_result_present,omitempty"`
 	// ToolImages are image paths a read produced, kept as paths so a session file
 	// does not carry a copy of every screenshot it has ever seen.
-	ToolImages       []string        `json:"tool_images,omitempty"`
-	ResultStatus     OperationStatus `json:"result_status,omitempty"`
+	ToolImages   []string        `json:"tool_images,omitempty"`
+	ResultStatus OperationStatus `json:"result_status,omitempty"`
 	// StandingKind marks an append-only standing context block (date,
 	// goal, follow-through, state) persisted by the coordinator once
 	// per content change. StandingScope stamps the privacy scope it

@@ -317,8 +317,11 @@ type Runner struct {
 	// Persisted copies kept instructing every later turn long after the
 	// condition that produced them had passed, and one continuation per step
 	// piled a hundred user turns into a session's history.
-	promptMu   sync.Mutex
-	promptTail []llm.Item
+	promptMu sync.Mutex
+	// pendingDirectives are the run's active one-shot nudges. They
+	// append to history before the next request (standingtail.go),
+	// deduplicated while unanswered, never an ephemeral suffix.
+	pendingDirectives []string
 	// goalRendered and followRendered hold the latest standing-block
 	// renders; appendStandingBlocks persists them once per change
 	// (standingtail.go), so no per-run dedupe state is needed here.
@@ -1315,13 +1318,12 @@ func (r *Runner) Run(ctx context.Context, user string) (Result, error) {
 		if forceFinalResponse {
 			requestToolChoice = "none"
 		}
-		// Standing blocks append to history once per change, before
-		// assembly, so this request is the previous request plus a
-		// suffix on every provider, including exact-extension caches.
-		// Only one-shot nudges ride as an ephemeral suffix a cache
-		// breakpoint must never sit on.
+		// Standing blocks and one-shot directives append to history
+		// before assembly, so this request is the previous request
+		// plus a suffix on every provider, including exact-extension
+		// caches, with no ephemeral exceptions in normal step flow.
 		r.appendStandingBlocks(sess)
-		promptTail := r.promptTailItems()
+		r.appendPendingDirectives(sess)
 		baseMessages := r.messages(sess, toolDefs)
 		if len(sess.Messages) > 1 && !hasConversationTurn(baseMessages) {
 			// A run that had history to send lost all of it in assembly, leaving
@@ -1335,9 +1337,6 @@ func (r *Runner) Run(ctx context.Context, user string) (Result, error) {
 			return Result{Usage: runUsage, Cost: runCost, PricingStatus: pricingStatus}, finish(sessionstore.RunFailed, runErr)
 		}
 		requestMessages := baseMessages
-		if len(promptTail) > 0 {
-			requestMessages = append(append([]llm.Item(nil), baseMessages...), promptTail...)
-		}
 		request := llm.StreamRequest{
 			Messages:        requestMessages,
 			Tools:           toolDefs,
@@ -1347,8 +1346,6 @@ func (r *Runner) Run(ctx context.Context, user string) (Result, error) {
 			PromptCacheKey:  sessionPromptCacheKey(modelConfig, r.cfg.SessionID),
 			SystemCacheSeam: r.systemCacheSeam(sess),
 			SessionID:       r.cfg.SessionID,
-
-			EphemeralTailCount: len(promptTail),
 		}
 		// No local breakdown is estimated; the field stays zero and the
 		// provider-reported counts beside it are the record.
@@ -6638,25 +6635,22 @@ func (r *Runner) alreadySent(output string) bool {
 	return false
 }
 
-// setPromptTail replaces the prompts the next request carries beyond the
-// session's messages. It replaces rather than accumulates: a later condition
-// supersedes an earlier one, and the run loop re-sends the tail on every
-// request until the run ends, which is the within-run behaviour persistence
-// used to give by accident.
+// setPromptTail replaces the one-shot directives the next request
+// carries. It replaces rather than accumulates: a later condition
+// supersedes an earlier one. The directives append to history
+// before assembly, deduplicated while unanswered and labelled spent
+// once answered (standingtail.go), so firing the same directive on
+// consecutive steps appends it once, and firing it again after an
+// answer appends it fresh.
 func (r *Runner) setPromptTail(items ...llm.Item) {
 	r.promptMu.Lock()
 	defer r.promptMu.Unlock()
-	r.promptTail = items
-}
-
-// promptTailItems returns a copy of the one-shot nudges riding the
-// next request as an ephemeral suffix: budget yield, corrective
-// retries, goal continuation. Standing blocks are not here; they are
-// append-only history (standingtail.go).
-func (r *Runner) promptTailItems() []llm.Item {
-	r.promptMu.Lock()
-	defer r.promptMu.Unlock()
-	return append([]llm.Item(nil), r.promptTail...)
+	r.pendingDirectives = nil
+	for _, item := range items {
+		if strings.TrimSpace(item.Text) != "" {
+			r.pendingDirectives = append(r.pendingDirectives, item.Text)
+		}
+	}
 }
 
 // openGoalStore returns the runner's goal store, opening it once per
@@ -6753,14 +6747,15 @@ func (r *Runner) refreshFollowRendered(sess *sessionstore.Session) string {
 	return rendered
 }
 
-// clearPromptTail drops the run-scoped nudges, called when a run
-// starts and when it ends so one run's nudges cannot leak into the
-// next. Standing blocks are history and stay; their renders are
-// re-read and deduplicated against the persisted blocks.
+// clearPromptTail drops the run-scoped pending directives, called
+// when a run starts and when it ends so one run's directives cannot
+// leak into the next. Persisted directives are history and stay,
+// labelled spent once answered; standing renders are re-read and
+// deduplicated against the persisted blocks.
 func (r *Runner) clearPromptTail() {
 	r.promptMu.Lock()
 	defer r.promptMu.Unlock()
-	r.promptTail = nil
+	r.pendingDirectives = nil
 	r.goalRendered = ""
 	r.followRendered = ""
 	r.stateSig = ""

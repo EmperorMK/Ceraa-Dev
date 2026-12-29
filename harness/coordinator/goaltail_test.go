@@ -9,18 +9,47 @@ import (
 	"ceraa/harness/sessionstore"
 )
 
-// One-shot nudges ride the ephemeral prompt tail; standing blocks
-// are append-only history and never appear there.
-func TestPromptTailCarriesOnlyOneShotNudges(t *testing.T) {
-	r := &Runner{}
+// One-shot directives append to history once while unanswered,
+// carry the spent-once-answered label, and firing the same
+// directive again after an answer appends it fresh.
+func TestDirectivesAppendOnceWhileUnanswered(t *testing.T) {
+	r := &Runner{cfg: RunnerConfig{SessionID: "s1", Scope: "owner"}}
+	sess := &sessionstore.Session{ID: "s1", Scope: "owner", Messages: []sessionstore.Message{
+		{Role: llm.RoleUser, Content: "hello"},
+	}}
 	r.setPromptTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: "Stop working and report now."})
-	items := r.promptTailItems()
-	if len(items) != 1 || items[0].Text != "Stop working and report now." {
-		t.Fatalf("nudge did not ride the prompt tail: %+v", items)
+	r.appendPendingDirectives(sess)
+	r.appendPendingDirectives(sess)
+	directives := 0
+	for _, message := range sess.Messages {
+		if message.StandingKind == standingDirective {
+			directives++
+			if !strings.Contains(message.Content, "immediate next response only") ||
+				!strings.Contains(message.Content, "it is spent") {
+				t.Fatalf("directive missing expiry label:\n%s", message.Content)
+			}
+		}
+	}
+	if directives != 1 {
+		t.Fatalf("directive appended %d times while unanswered, want 1", directives)
+	}
+	// Answered, then fired again: a fresh copy appends.
+	sess.Messages = append(sess.Messages, sessionstore.Message{Role: llm.RoleAssistant, Content: "report"})
+	r.appendPendingDirectives(sess)
+	directives = 0
+	for _, message := range sess.Messages {
+		if message.StandingKind == standingDirective {
+			directives++
+		}
+	}
+	if directives != 2 {
+		t.Fatalf("directive refired after answer appended %d total, want 2", directives)
 	}
 	r.clearPromptTail()
-	if items := r.promptTailItems(); len(items) != 0 {
-		t.Fatalf("run end clears nudges: %+v", items)
+	before := len(sess.Messages)
+	r.appendPendingDirectives(sess)
+	if len(sess.Messages) != before {
+		t.Fatal("cleared directives appended")
 	}
 }
 

@@ -53,8 +53,10 @@ func TestStepRequestsAreExactExtensions(t *testing.T) {
 	sess.Scope = "owner"
 
 	var previous []llm.Item
+	runner.setPromptTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: "Keep going."})
 	for step := 0; step < 4; step++ {
 		runner.appendStandingBlocks(sess)
+		runner.appendPendingDirectives(sess)
 		request := runner.messages(sess, runner.toolDefs(sess))
 		if previous != nil {
 			if len(request) < len(previous) {
@@ -90,6 +92,17 @@ func TestStepRequestsAreExactExtensions(t *testing.T) {
 	}
 	if states == 0 {
 		t.Fatal("state block never appended in owner scope")
+	}
+	// The directive fired every step and was answered every step,
+	// so each firing appended fresh without rewriting the prefix.
+	directives := 0
+	for _, message := range sess.Messages {
+		if message.StandingKind == standingDirective {
+			directives++
+		}
+	}
+	if directives != 4 {
+		t.Fatalf("directive appended %d times over 4 answered steps, want 4", directives)
 	}
 }
 

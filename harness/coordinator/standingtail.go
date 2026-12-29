@@ -22,8 +22,14 @@ import (
 // a block is persisted once when its content changes, deduplicated
 // against the newest persisted block of its kind, and labelled as
 // superseding earlier blocks of that kind. Every step request is the
-// previous request plus a suffix. One-shot nudges stay ephemeral in
-// promptTail; they are rare and may cost one strict-cache miss.
+// previous request plus a suffix.
+//
+// One-shot nudges are append-only too. A nudge that fires once today
+// can fire every step tomorrow, and an ephemeral suffix breaks exact
+// extension every time it fires. A directive persists once while it
+// is active, labelled as applying to the immediate next response
+// only and spent once answered, so it cannot govern later runs. The
+// same directive firing again after an answer appends fresh.
 //
 // A fold drops every standing block instead of retaining or
 // summarizing it: the next step re-appends the current blocks fresh
@@ -31,10 +37,11 @@ import (
 // tail or argue with the current one.
 
 const (
-	standingDate   = "date"
-	standingGoal   = "goal"
-	standingFollow = "follow-through"
-	standingState  = "state"
+	standingDate      = "date"
+	standingGoal      = "goal"
+	standingFollow    = "follow-through"
+	standingState     = "state"
+	standingDirective = "directive"
 )
 
 // standingBlockText wraps one rendered block with its supersede
@@ -122,4 +129,55 @@ func filterStandingForScope(messages []sessionstore.Message, scope string) []ses
 		filtered = append(filtered, message)
 	}
 	return filtered
+}
+
+// directiveText wraps one one-shot nudge with its expiry label. The
+// label is the safety property that lets a directive persist: a stop
+// or act-now order in history must read as spent the moment the next
+// response lands, never as a standing instruction for later runs.
+func directiveText(text string) string {
+	return fmt.Sprintf("<one-shot-directive>\nThis directive applies to your immediate next response only. Once you have answered, it is spent: it does not govern later responses or later runs, and a newer directive supersedes it.\n\n%s\n</one-shot-directive>", text)
+}
+
+// appendDirective persists one directive unless the identical
+// directive is already standing unanswered. An assistant message
+// after the newest identical directive spends it, so the same
+// directive firing again appends a fresh copy: one shot can be more
+// than one shot, and each firing is its own append.
+func appendDirective(sess *sessionstore.Session, scope, text string) bool {
+	if sess == nil || strings.TrimSpace(text) == "" {
+		return false
+	}
+	wrapped := directiveText(text)
+	for i := len(sess.Messages) - 1; i >= 0; i-- {
+		message := sess.Messages[i]
+		if message.Role == llm.RoleAssistant {
+			break
+		}
+		if message.StandingKind == standingDirective && message.Content == wrapped {
+			return false
+		}
+	}
+	sess.Messages = append(sess.Messages, sessionstore.Message{
+		Role:          llm.RoleUser,
+		Content:       wrapped,
+		StandingKind:  standingDirective,
+		StandingScope: scope,
+	})
+	return true
+}
+
+// appendPendingDirectives persists the run's active one-shot nudges
+// before assembly, deduplicated while unanswered.
+func (r *Runner) appendPendingDirectives(sess *sessionstore.Session) {
+	if sess == nil {
+		return
+	}
+	r.promptMu.Lock()
+	pending := append([]string(nil), r.pendingDirectives...)
+	r.promptMu.Unlock()
+	scope := privacyScopeOrNone(r.resolveScope(sess))
+	for _, text := range pending {
+		appendDirective(sess, scope, text)
+	}
 }
