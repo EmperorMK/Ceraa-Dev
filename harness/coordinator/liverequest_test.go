@@ -43,15 +43,22 @@ func TestLiveRequestCarriesTheTurnRequest(t *testing.T) {
 	if first := got.Messages[0]; first.Role != llm.RoleSystem || !strings.Contains(first.Text, "you are a test agent") {
 		t.Errorf("first item is not the system prompt: %+v", first)
 	}
-	// History, then the ephemeral date tail exactly as a run sends it.
-	if turn := got.Messages[len(got.Messages)-2]; turn.Role != llm.RoleUser || turn.Text != "hello" {
-		t.Errorf("live turn is not before the date tail: %+v", turn)
+	// History carries the standing date block appended after the
+	// turn, exactly as a run sends it. Nothing rides an ephemeral
+	// tail, and building again appends no duplicate.
+	if turn := got.Messages[1]; turn.Role != llm.RoleUser || turn.Text != "hello" {
+		t.Errorf("live turn is not first in history: %+v", turn)
 	}
 	if last := got.Messages[len(got.Messages)-1]; !strings.Contains(last.Text, "<current-date>") {
-		t.Errorf("last item is not the date tail: %+v", last)
+		t.Errorf("last item is not the standing date block: %+v", last)
 	}
-	if got.EphemeralTailCount != 1 {
-		t.Errorf("EphemeralTailCount = %d, want 1", got.EphemeralTailCount)
+	if got.EphemeralTailCount != 0 {
+		t.Errorf("EphemeralTailCount = %d, want 0", got.EphemeralTailCount)
+	}
+	before := len(sess.Messages)
+	runner.LiveRequest(sess)
+	if len(sess.Messages) != before {
+		t.Error("second live request appended duplicate standing blocks")
 	}
 	if len(got.Tools) == 0 {
 		t.Error("the request carries no tools, so the catalogue is cold")

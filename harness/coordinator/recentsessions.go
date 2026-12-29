@@ -359,7 +359,7 @@ func sessionActivity(sess *sessionstore.Session) (first bool, lastActive time.Ti
 		}
 		if m.Role == "user" {
 			text := strings.TrimSpace(m.Content)
-			if text != "" && !strings.HasPrefix(text, "[system note]") && !strings.HasPrefix(text, "[goal continuation]") {
+			if text != "" && m.StandingKind == "" && !strings.HasPrefix(text, "[system note]") && !strings.HasPrefix(text, "[goal continuation]") {
 				first = false
 			}
 		}

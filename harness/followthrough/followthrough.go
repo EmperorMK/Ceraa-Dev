@@ -952,7 +952,7 @@ func stateRank(s State) int {
 
 // sessionStatePhrase says where an open item stands in plain words, the
 // way a person would describe it, never the registry's state names. It
-// feeds the per-request tail and the evening digest alike.
+// feeds the standing follow-through block and the evening digest alike.
 func sessionStatePhrase(it Item) string {
 	switch it.State {
 	case StateDecisionPending:

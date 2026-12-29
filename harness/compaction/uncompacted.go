@@ -81,7 +81,7 @@ func uncompactedDoc(sess *sessionstore.Session, at time.Time) (config.MemoryDoc,
 		live = append(live, m)
 		if m.Role == llm.RoleUser {
 			text := strings.TrimSpace(StripRelatedMemory(m.Content))
-			if text == "" || strings.HasPrefix(text, "[system note]") {
+			if text == "" || m.StandingKind != "" || strings.HasPrefix(text, "[system note]") {
 				continue
 			}
 			if len(text) > 240 {

@@ -6,33 +6,28 @@ import (
 
 	"ceraa/harness/followthrough"
 	"ceraa/harness/llm"
+	"ceraa/harness/sessionstore"
 )
 
-// The goal block and the run's nudges ride the same request, so neither may
-// erase the other: a budget notice must not drop the goal's facts, and
-// refreshing the goal must not drop a stop notice.
-func TestGoalTailRidesWithTheRunNudges(t *testing.T) {
+// One-shot nudges ride the ephemeral prompt tail; standing blocks
+// are append-only history and never appear there.
+func TestPromptTailCarriesOnlyOneShotNudges(t *testing.T) {
 	r := &Runner{}
-	r.setGoalTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: "You are working on: ship it."})
 	r.setPromptTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: "Stop working and report now."})
 	items := r.promptTailItems()
-	if len(items) != 2 || items[0].Text != "You are working on: ship it." || items[1].Text != "Stop working and report now." {
-		t.Fatalf("goal block and nudge must both ride: %+v", items)
-	}
-	r.setGoalTail()
-	if items := r.promptTailItems(); len(items) != 1 || items[0].Text != "Stop working and report now." {
-		t.Fatalf("a finished goal clears its block, the nudge stays: %+v", items)
+	if len(items) != 1 || items[0].Text != "Stop working and report now." {
+		t.Fatalf("nudge did not ride the prompt tail: %+v", items)
 	}
 	r.clearPromptTail()
 	if items := r.promptTailItems(); len(items) != 0 {
-		t.Fatalf("run end clears everything: %+v", items)
+		t.Fatalf("run end clears nudges: %+v", items)
 	}
 }
 
-// The follow-through block rides the same ephemeral tail as the goal
-// block, past the cache seam, and survives the goal block clearing:
-// the commitments it names belong to blocked or finished goals.
-func TestFollowThroughTailRidesPastSeamAndDedupes(t *testing.T) {
+// The follow-through block appends to history once per change in
+// owner scope, deduplicates unchanged renders, and an unresolved
+// scope neither writes nor sees owner commitments.
+func TestFollowThroughStandingBlockAppendsAndDedupes(t *testing.T) {
 	registry := t.TempDir() + "/followthrough.json"
 	t.Setenv("CERAA_FOLLOWTHROUGH_FILE", registry)
 	t.Setenv("CERAA_PROACTIVITY", "")
@@ -45,27 +40,31 @@ func TestFollowThroughTailRidesPastSeamAndDedupes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &Runner{cfg: RunnerConfig{SessionID: "s1", Scope: "owner"}}
-	r.refreshFollowThroughTail(nil)
-	items := r.promptTailItems()
-	if len(items) != 1 || !strings.Contains(items[0].Text, "Things still open from earlier:") ||
-		!strings.Contains(items[0].Text, "Ship the fix") {
-		t.Fatalf("follow-through block did not ride the tail: %+v", items)
+	sess := &sessionstore.Session{ID: "s1", Scope: "owner"}
+	r.appendStandingBlocks(sess)
+	follows := 0
+	for _, message := range sess.Messages {
+		if message.StandingKind == standingFollow {
+			follows++
+			if !strings.Contains(message.Content, "Ship the fix") {
+				t.Fatalf("follow-through block missing the commitment:\n%s", message.Content)
+			}
+		}
 	}
-	// The tail is ephemeral and not persisted, so unchanged state
-	// rides every request or the model never sees it on later steps.
-	r.refreshFollowThroughTail(nil)
-	if items := r.promptTailItems(); len(items) != 1 {
-		t.Fatalf("unchanged follow-through block did not ride again: %+v", items)
+	if follows != 1 {
+		t.Fatalf("follow-through block appended %d times, want 1", follows)
 	}
-	// An unresolved scope sees nothing: fail-closed, never owner by
-	// default.
+	before := len(sess.Messages)
+	r.appendStandingBlocks(sess)
+	if len(sess.Messages) != before {
+		t.Fatal("unchanged standing blocks appended again")
+	}
 	blind := &Runner{cfg: RunnerConfig{SessionID: "s1"}}
-	blind.refreshFollowThroughTail(nil)
-	if items := blind.promptTailItems(); len(items) != 0 {
-		t.Fatalf("unresolved scope saw owner follow-through: %+v", items)
-	}
-	r.clearPromptTail()
-	if items := r.promptTailItems(); len(items) != 0 {
-		t.Fatalf("run end clears the follow-through block: %+v", items)
+	blindSess := &sessionstore.Session{ID: "s1"}
+	blind.appendStandingBlocks(blindSess)
+	for _, message := range blindSess.Messages {
+		if message.StandingKind == standingFollow || strings.Contains(message.Content, "Ship the fix") {
+			t.Fatalf("unresolved scope saw owner follow-through: %+v", message)
+		}
 	}
 }

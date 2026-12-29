@@ -287,7 +287,7 @@ func condenseDiscardedForNotes(msgs []sessionstore.Message, maxBytes int) string
 			// The recall block is stripped, not used to skip the message: the
 			// user's actual words follow it and are what a note should learn.
 			text := strings.TrimSpace(compaction.StripRelatedMemory(msg.Content))
-			if text == "" || strings.HasPrefix(text, "[system note]") {
+			if text == "" || msg.StandingKind != "" || strings.HasPrefix(text, "[system note]") {
 				continue
 			}
 			if len(text) > 220 {

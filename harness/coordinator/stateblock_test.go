@@ -96,34 +96,46 @@ func TestGitStateLine(t *testing.T) {
 	}
 }
 
-func TestStateTailDedupesAndOwnerOnly(t *testing.T) {
+func TestStateStandingBlockDedupesAndOwnerOnly(t *testing.T) {
 	r := &Runner{}
 	sess := &sessionstore.Session{
+		ID:    "s1",
 		Scope: "owner",
 		Operations: []sessionstore.Operation{
 			stateOp("edit", "completed", map[string]any{"path": "b.go"}, nil, ""),
 		},
 	}
-	r.refreshStateTail(sess)
-	if len(r.promptTailItems()) != 1 {
-		t.Fatalf("first refresh should ride, got %d", len(r.promptTailItems()))
+	countStates := func(s *sessionstore.Session) int {
+		states := 0
+		for _, message := range s.Messages {
+			if message.StandingKind == standingState {
+				states++
+			}
+		}
+		return states
 	}
-	r.refreshStateTail(sess)
-	if len(r.promptTailItems()) != 1 {
-		t.Fatal("unchanged state should ride every request (ephemeral tail)")
+	r.appendStandingBlocks(sess)
+	if states := countStates(sess); states != 1 {
+		t.Fatalf("first append wrote %d state blocks, want 1", states)
+	}
+	before := len(sess.Messages)
+	r.appendStandingBlocks(sess)
+	if len(sess.Messages) != before {
+		t.Fatal("unchanged state appended again")
 	}
 	sess.Operations = append(sess.Operations,
 		stateOp("read", "completed", map[string]any{"path": "a.go"}, nil, ""))
-	r.refreshStateTail(sess)
-	if len(r.promptTailItems()) != 1 {
-		t.Fatal("changed state should ride immediately")
+	r.appendStandingBlocks(sess)
+	if states := countStates(sess); states != 2 {
+		t.Fatalf("changed state wrote %d blocks total, want 2", states)
 	}
 	group := &sessionstore.Session{
+		ID:         "g1",
 		Scope:      "telegram-group:1",
 		Operations: sess.Operations,
 	}
-	r.refreshStateTail(group)
-	if len(r.promptTailItems()) != 0 {
+	r.appendStandingBlocks(group)
+	if states := countStates(group); states != 0 {
 		t.Fatal("group scope must not see operator state")
 	}
 }

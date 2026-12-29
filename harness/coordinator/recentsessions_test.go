@@ -166,7 +166,7 @@ func userMessages(t *testing.T, store *sessionstore.Store, sessionID string) []s
 	}
 	var out []string
 	for _, m := range sess.Messages {
-		if m.Role == llm.RoleUser {
+		if m.Role == llm.RoleUser && m.StandingKind == "" {
 			out = append(out, m.Content)
 		}
 	}

@@ -9,15 +9,14 @@ import (
 	"strings"
 	"time"
 
-	"ceraa/harness/llm"
 	"ceraa/harness/sessionstore"
 )
 
-// Deterministic work-state block, riding the request tail beside the
-// goal and follow-through blocks.
+// Deterministic work-state standing block, appended to history
+// beside the goal and follow-through blocks (standingtail.go).
 //
 // The audit behind it: goal (objective, plan) and follow-through (open
-// commitments, blockers, pending decisions) already ride the tail,
+// commitments, blockers, pending decisions) already ride standing,
 // bond and environment sit pinned in the stable prefix, and recorded
 // files enter only inside a compaction memory. Nothing told the model
 // the ground truth it most often re-derives or misremembers mid-run:
@@ -26,12 +25,11 @@ import (
 // recently, and what is still running. The summary carries that as
 // recollection; this block carries it as record.
 //
-// Placement is the cache contract the goal block already uses: after
-// the newest message, past the cache seam, never in the stable
-// prefix, so a state change costs only the tail. It rides every
-// request: the tail is ephemeral, so omitting an identical render
-// would leave the model without the state on that step. Owner scope only, like the
-// environment block: a group run never sees the operator's tree.
+// Placement is the standing-block contract (standingtail.go): the
+// block appends to history once per change, labelled as superseding
+// earlier state blocks, so every request stays an exact extension
+// of the previous one. Owner scope only, like the environment
+// block: a group run never sees the operator's tree.
 //
 // Everything here is derived, never model-written: git facts from git,
 // file and error facts from the operation log. The block is capped
@@ -40,15 +38,16 @@ import (
 
 const stateBlockCap = 1600
 
-// refreshStateTail re-renders the work-state block when the operation
-// log has moved since the last render. Git is only consulted on that
-// move: a step that dispatched nothing changed nothing the block
-// reports, and shelling out per request would tax every step for a
-// fact that only tools change.
-func (r *Runner) refreshStateTail(sess *sessionstore.Session) {
+// refreshStateRendered re-renders the work-state standing block
+// when the operation log has moved since the last render. Git is
+// only consulted on that move: a step that dispatched nothing
+// changed nothing the block reports, and shelling out per request
+// would tax every step for a fact that only tools change. Owner
+// scope only; the caller appends the block to history once per
+// change.
+func (r *Runner) refreshStateRendered(sess *sessionstore.Session) string {
 	if sess == nil || privacyScopeOrNone(r.resolveScope(sess)) != "owner" {
-		r.setStateTail()
-		return
+		return ""
 	}
 	sig := stateSignature(sess)
 	r.promptMu.Lock()
@@ -62,25 +61,7 @@ func (r *Runner) refreshStateTail(sess *sessionstore.Session) {
 		r.stateRendered = rendered
 		r.promptMu.Unlock()
 	}
-	if rendered == "" {
-		r.promptMu.Lock()
-		r.stateTailSent = ""
-		r.stateTailSkips = 0
-		r.promptMu.Unlock()
-		r.setStateTail()
-		return
-	}
-	r.promptMu.Lock()
-	r.stateTailSent = rendered
-	r.stateTailSkips = 0
-	r.promptMu.Unlock()
-	r.setStateTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: rendered})
-}
-
-func (r *Runner) setStateTail(items ...llm.Item) {
-	r.promptMu.Lock()
-	defer r.promptMu.Unlock()
-	r.stateTail = items
+	return rendered
 }
 
 // stateSignature moves exactly when the block's inputs move: an

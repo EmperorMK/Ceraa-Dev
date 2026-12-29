@@ -15,6 +15,9 @@ import "strings"
 // persists as RoleUser.
 var syntheticUserTurnPrefixes = []string{
 	"<memory>",
+	// Append-only standing context blocks (date, goal, follow-through,
+	// state) are harness-written, never the operator's words.
+	"<standing-context",
 	// Legacy compaction wrapper, still present in older sessions.
 	"<conversation-checkpoint>",
 	"[system note]",

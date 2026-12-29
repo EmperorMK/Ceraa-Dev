@@ -627,10 +627,10 @@ func PacingVerdict(g Goal) string {
 
 // RenderActive is the per-turn block for a live goal: what the work is,
 // and the open plan when there is one. RenderPin is the verbatim block the
-// folded memory must carry whole; this one rides every request while the
-// run is hot, so it stays short and plain. Pacing facts ride only when
-// they are about to matter (under an hour left, or already spent): stated
-// every request they turn into deadline talk. It states the goal's state
+// folded memory must carry whole; this one is the standing goal block,
+// appended to history once per change, so it stays short and plain.
+// Pacing facts ride only when they are about to matter (under an hour
+// left, or already spent): stated constantly they turn into deadline talk. It states the goal's state
 // and nothing else: the continuation prompts carry the imperative, and a
 // user turn that happens to land mid-goal must still be answered like a
 // user turn.
@@ -663,7 +663,7 @@ func sentence(s string) string {
 // urgentPacing states only the pacing facts that are about to matter: a
 // deadline or target finish under an hour away or already passed, or the
 // time set aside for the run nearly or fully used up. Anything further
-// out is left out of the per-request tail entirely.
+// out is left out of the standing goal block entirely.
 func urgentPacing(g Goal) string {
 	var parts []string
 	if g.Deadline != nil {

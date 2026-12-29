@@ -127,23 +127,9 @@ func TestSummaryOnlyDeviationIsSilentAndCatalogueDelta(t *testing.T) {
 	}
 }
 
-func TestGoalTailDedupesRepeatedStatus(t *testing.T) {
+func TestGoalContinuationAvoidsStatusChatter(t *testing.T) {
 	if prompt := goalContinuationPrompt("ship it"); !strings.Contains(prompt, "without recapping") {
 		t.Fatalf("continuation prompt invites status chatter: %q", prompt)
-	}
-	r := &Runner{}
-	// Simulate refreshGoalTail's dedupe arithmetic through promptTailItems:
-	// identical rendered state rides once, then only every eighth refresh.
-	r.goalTailSent = "You are working on: ship it."
-	rides := 0
-	for i := 0; i < 16; i++ {
-		r.goalTailSkips++
-		if r.goalTailSkips%8 == 0 {
-			rides++
-		}
-	}
-	if rides != 2 {
-		t.Fatalf("unchanged goal rode %d times in 16 refreshes, want 2", rides)
 	}
 }
 

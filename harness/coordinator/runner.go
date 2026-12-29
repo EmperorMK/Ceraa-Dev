@@ -319,27 +319,16 @@ type Runner struct {
 	// piled a hundred user turns into a session's history.
 	promptMu   sync.Mutex
 	promptTail []llm.Item
-	goalTail   []llm.Item
-	// goalTailSent dedupes the active-goal block within a run: identical
-	// goal state re-injected every step taught GPT models to narrate
-	// "the goal is still active" back. Changed state rides immediately;
-	// unchanged state re-rides every eighth refresh as a drift guard.
-	goalTailSent  string
-	goalTailSkips int
-	// followTail is the open follow-through block, deduped on the same
-	// terms as the goal block: changed state rides immediately,
-	// unchanged state re-rides every eighth refresh.
-	followTail      []llm.Item
-	followTailSent  string
-	followTailSkips int
-	// stateTail is the deterministic work-state block (stateblock.go),
-	// deduped on the same terms. stateSig/stateRendered cache the
-	// render so git is consulted only when the operation log moves.
-	stateTail      []llm.Item
-	stateTailSent  string
-	stateTailSkips int
-	stateSig       string
-	stateRendered  string
+	// goalRendered and followRendered hold the latest standing-block
+	// renders; appendStandingBlocks persists them once per change
+	// (standingtail.go), so no per-run dedupe state is needed here.
+	goalRendered   string
+	followRendered string
+	// stateSig/stateRendered cache the work-state render
+	// (stateblock.go) so git is consulted only when the operation
+	// log moves.
+	stateSig      string
+	stateRendered string
 	// summaryRepairs bounds summary repair retries per run; a valid
 	// summary resets it. After the cap the natural server-derived label
 	// is the last resort, never a raw command or path.
@@ -1326,15 +1315,13 @@ func (r *Runner) Run(ctx context.Context, user string) (Result, error) {
 		if forceFinalResponse {
 			requestToolChoice = "none"
 		}
-		// The run's own prompts ride here, after everything the session
-		// projects, as per-request suffixes a cache breakpoint must never sit
-		// on. The compactor's live request stays tail-clean by design. They
-		// are refreshed before assembly. Their size is not estimated
-		// locally; assembly budgets from provider-reported usage only.
-		r.refreshGoalTail()
-		r.refreshFollowThroughTail(sess)
-		r.refreshStateTail(sess)
-		promptTail := append([]llm.Item{r.dateTailItem(sess)}, r.promptTailItems()...)
+		// Standing blocks append to history once per change, before
+		// assembly, so this request is the previous request plus a
+		// suffix on every provider, including exact-extension caches.
+		// Only one-shot nudges ride as an ephemeral suffix a cache
+		// breakpoint must never sit on.
+		r.appendStandingBlocks(sess)
+		promptTail := r.promptTailItems()
 		baseMessages := r.messages(sess, toolDefs)
 		if len(sess.Messages) > 1 && !hasConversationTurn(baseMessages) {
 			// A run that had history to send lost all of it in assembly, leaving
@@ -3119,6 +3106,10 @@ func (r *Runner) messages(sess *sessionstore.Session, tools []llm.ToolDef) []llm
 	if len(history.Messages) > 0 && history.Messages[0].Role == llm.RoleSystem && history.Messages[0].Compaction == nil {
 		history.Messages = history.Messages[1:]
 	}
+	// Persisted owner standing blocks never render into a group or
+	// unresolved request. Same-scope assemblies filter nothing, so
+	// the cached prefix is untouched.
+	history.Messages = filterStandingForScope(history.Messages, privacyScopeOrNone(r.resolveScope(sess)))
 	budget := r.effectiveContextLimit()
 	// Assembly trims at the budget minus the output reserve. It is not a
 	// tuning margin that can be spent: the provider counts the request AND
@@ -3188,19 +3179,19 @@ func (r *Runner) messages(sess *sessionstore.Session, tools []llm.ToolDef) []llm
 // compactor.
 func (r *Runner) LiveRequest(sess *sessionstore.Session) llm.StreamRequest {
 	tools := r.toolDefs(sess)
-	messages := append(r.messages(sess, tools), r.dateTailItem(sess))
-	// The date is the one ephemeral tail item: it changes daily, so it
-	// rides after the newest history message instead of inside the
-	// system prompt, where a rollover would rewrite bytes ahead of the
-	// whole cached history. The compactor increments the count when it
-	// appends its own instruction after it.
+	// Standing blocks are append-only history, deduplicated against
+	// what the run already persisted, so a live request built for
+	// compaction carries the same bytes the run sends and appends
+	// nothing twice. The compactor increments EphemeralTailCount
+	// when it appends its own instruction after these messages.
+	r.appendStandingBlocks(sess)
+	messages := r.messages(sess, tools)
 	return llm.StreamRequest{
-		Messages:           messages,
-		Tools:              tools,
-		PromptCacheKey:     sessionPromptCacheKey(r.resolvedCacheModel(), r.cfg.SessionID),
-		SystemCacheSeam:    r.systemCacheSeam(sess),
-		SessionID:          r.cfg.SessionID,
-		EphemeralTailCount: 1,
+		Messages:        messages,
+		Tools:           tools,
+		PromptCacheKey:  sessionPromptCacheKey(r.resolvedCacheModel(), r.cfg.SessionID),
+		SystemCacheSeam: r.systemCacheSeam(sess),
+		SessionID:       r.cfg.SessionID,
 	}
 }
 
@@ -3338,10 +3329,11 @@ func todayContext(timezone string) string {
 		now.Format("Monday, 2 January 2006"))
 }
 
-// dateTailItem is the volatile date as an ephemeral tail turn. It is
-// never persisted and never enters the stable prefix. The date is
-// taken in the person's timezone when one is known, so "today" and
-// "tonight" mean their day, not the server's.
+// dateTailItem renders the date standing block. It appends to
+// history once per day change (standingtail.go) instead of riding
+// an ephemeral tail, and never enters the stable prefix. The date
+// is taken in the person's timezone when one is known, so "today"
+// and "tonight" mean their day, not the server's.
 func (r *Runner) dateTailItem(sess *sessionstore.Session) llm.Item {
 	timezone := r.cfg.UserTimezone
 	if sess != nil && sess.UserTimezone != "" {
@@ -6657,32 +6649,14 @@ func (r *Runner) setPromptTail(items ...llm.Item) {
 	r.promptTail = items
 }
 
-// promptTailItems returns a copy of the prompts riding the next request:
-// the active-goal block first, then the run's own nudges. They are stored
-// separately so none erases another: a budget notice must not drop the
-// goal's facts, and the goal's facts must not drop a stop notice.
-//
-// Both ride here, after the newest message, not in the stable prefix: a
-// tail change costs just the tail, the request below it is the previous
-// one plus a suffix.
+// promptTailItems returns a copy of the one-shot nudges riding the
+// next request as an ephemeral suffix: budget yield, corrective
+// retries, goal continuation. Standing blocks are not here; they are
+// append-only history (standingtail.go).
 func (r *Runner) promptTailItems() []llm.Item {
 	r.promptMu.Lock()
 	defer r.promptMu.Unlock()
-	merged := make([]llm.Item, 0, len(r.goalTail)+len(r.followTail)+len(r.stateTail)+len(r.promptTail))
-	merged = append(merged, r.goalTail...)
-	merged = append(merged, r.followTail...)
-	merged = append(merged, r.stateTail...)
-	merged = append(merged, r.promptTail...)
-	return merged
-}
-
-// setGoalTail sets the active-goal block riding every request while a goal
-// is live. refreshGoalTail refreshes it per request, so plan progress and
-// pacing facts reflect the goal as it stands now, not as the run found it.
-func (r *Runner) setGoalTail(items ...llm.Item) {
-	r.promptMu.Lock()
-	defer r.promptMu.Unlock()
-	r.goalTail = items
+	return append([]llm.Item(nil), r.promptTail...)
 }
 
 // openGoalStore returns the runner's goal store, opening it once per
@@ -6727,95 +6701,68 @@ func (r *Runner) renderGoalActive(current goal.Goal) string {
 	return rendered
 }
 
-// refreshGoalTail re-reads the owner's goal and, while one is active, rides
-// its per-turn block on every request. The pin lives in the folded memory
-// and changes only at folds; between folds a long run drifts off the facts
-// that steer it, so the goal rides each request as tail-positioned state
-// that never disturbs the cached prefix. No active goal clears the block.
-// A store failure leaves the previous block standing: a stale pin beats
-// none.
-func (r *Runner) refreshGoalTail() {
+// refreshGoalRendered re-reads the owner's goal and returns its
+// standing-block render, empty when no goal is active. Plan progress
+// and pacing facts reflect the goal as it stands now; the caller
+// appends the block to history only when the render changed. A
+// store failure keeps the previous render: a stale pin beats none.
+func (r *Runner) refreshGoalRendered() string {
 	if r.cfg.GoalDir == "" {
-		r.setGoalTail()
-		return
+		r.promptMu.Lock()
+		r.goalRendered = ""
+		r.promptMu.Unlock()
+		return ""
 	}
 	store, err := r.openGoalStore()
 	if err != nil {
-		return
+		r.promptMu.Lock()
+		defer r.promptMu.Unlock()
+		return r.goalRendered
 	}
 	current, exists, err := store.Load(goal.SessionKey(r.cfg.SessionID))
 	if err != nil || !exists || current.Status != goal.StatusActive || strings.TrimSpace(current.Objective) == "" {
-		r.setGoalTail()
-		return
+		r.promptMu.Lock()
+		r.goalRendered = ""
+		r.promptMu.Unlock()
+		return ""
 	}
 	rendered := r.renderGoalActive(current)
 	r.promptMu.Lock()
-	if rendered != r.goalTailSent {
-		r.goalTailSent = rendered
+	if rendered != r.goalRendered {
 		r.summaryRepairs = 0
 	}
-	r.goalTailSkips = 0
+	r.goalRendered = rendered
 	r.promptMu.Unlock()
-	// Volatile state rides every request. The tail is not persisted, so
-	// deduping an identical render meant the model simply did not see
-	// the goal on most steps; each request is a fresh context.
-	r.setGoalTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: rendered})
+	return rendered
 }
 
-// setFollowTail sets the open follow-through block riding the request
-// tail. It is separate from the goal block because the commitments
-// that matter most here belong to goals that are blocked, paused, or
-// gone: no active goal must not clear them.
-func (r *Runner) setFollowTail(items ...llm.Item) {
-	r.promptMu.Lock()
-	defer r.promptMu.Unlock()
-	r.followTail = items
-}
-
-// refreshFollowThroughTail re-reads the follow-through registry and
-// rides the capped open-commitments block for this session on the
-// request tail, past the cache seam with the goal block: freshness
-// without prefix churn. Scope is fail-closed through
-// privacyScopeOrNone, so an unresolved run sees nothing and owner
-// commitments never enter a group run. Subagent runs skip it: their
-// brief is the work, and the parent session owns the commitments.
-func (r *Runner) refreshFollowThroughTail(sess *sessionstore.Session) {
+// refreshFollowRendered returns the open follow-through standing
+// block for this session, empty when nothing is open. Scope is
+// fail-closed through privacyScopeOrNone, so an unresolved run sees
+// nothing and owner commitments never enter a group run. Subagent
+// runs skip it: their brief is the work, and the parent session owns
+// the commitments. The caller appends only in owner scope.
+func (r *Runner) refreshFollowRendered(sess *sessionstore.Session) string {
 	if sess != nil && sess.IsSubagent() {
-		r.setFollowTail()
-		return
+		return ""
 	}
 	rendered := proactivity.SessionContext(privacyScopeOrNone(r.resolveScope(sess)), r.cfg.SessionID)
-	if rendered == "" {
-		r.promptMu.Lock()
-		r.followTailSent = ""
-		r.followTailSkips = 0
-		r.promptMu.Unlock()
-		r.setFollowTail()
-		return
-	}
 	r.promptMu.Lock()
-	r.followTailSent = rendered
-	r.followTailSkips = 0
+	r.followRendered = rendered
 	r.promptMu.Unlock()
-	r.setFollowTail(llm.Item{Kind: "text", Role: llm.RoleUser, Text: rendered})
+	return rendered
 }
 
-// clearPromptTail drops the run-scoped prompts, called when a run starts and
-// when it ends so one run's nudges cannot leak into the next. The goal block
-// goes with them: the next run re-reads the goal itself.
+// clearPromptTail drops the run-scoped nudges, called when a run
+// starts and when it ends so one run's nudges cannot leak into the
+// next. Standing blocks are history and stay; their renders are
+// re-read and deduplicated against the persisted blocks.
 func (r *Runner) clearPromptTail() {
 	r.promptMu.Lock()
 	defer r.promptMu.Unlock()
 	r.promptTail = nil
-	r.goalTail = nil
-	r.goalTailSent = ""
-	r.goalTailSkips = 0
-	r.followTail = nil
-	r.followTailSent = ""
-	r.followTailSkips = 0
-	r.stateTail = nil
-	r.stateTailSent = ""
-	r.stateTailSkips = 0
+	r.goalRendered = ""
+	r.followRendered = ""
 	r.stateSig = ""
 	r.stateRendered = ""
 	r.summaryRepairs = 0

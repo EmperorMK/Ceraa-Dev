@@ -128,6 +128,13 @@ type Message struct {
 	// does not carry a copy of every screenshot it has ever seen.
 	ToolImages       []string        `json:"tool_images,omitempty"`
 	ResultStatus     OperationStatus `json:"result_status,omitempty"`
+	// StandingKind marks an append-only standing context block (date,
+	// goal, follow-through, state) persisted by the coordinator once
+	// per content change. StandingScope stamps the privacy scope it
+	// was written under; owner blocks are filtered out of non-owner
+	// assemblies. Both absent on ordinary and legacy messages.
+	StandingKind     string          `json:"standing_kind,omitempty"`
+	StandingScope    string          `json:"standing_scope,omitempty"`
 	ToolCall         *ToolCallRef    `json:"tool_call,omitempty"`
 	ToolCalls        []ToolCallRef   `json:"tool_calls,omitempty"`
 	Reasoning        string          `json:"reasoning,omitempty"`
@@ -547,7 +554,7 @@ func (s *Session) DisplayTitle() string {
 		}
 	}
 	for _, message := range s.Messages {
-		if message.Role != llm.RoleUser {
+		if message.Role != llm.RoleUser || message.StandingKind != "" {
 			continue
 		}
 		text := strings.TrimSpace(textutil.StripInjectedBlocks(redact.SecretsInText(message.Content)))

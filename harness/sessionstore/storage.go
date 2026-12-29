@@ -111,6 +111,9 @@ func sessionMetaOf(sess *Session) []byte {
 func LastExcerpts(sess *Session) (user, assistant string) {
 	for i := len(sess.Messages) - 1; i >= 0 && (user == "" || assistant == ""); i-- {
 		m := sess.Messages[i]
+		if m.StandingKind != "" {
+			continue
+		}
 		switch m.Role {
 		case llm.RoleUser:
 			if user == "" {
@@ -130,7 +133,7 @@ func LastExcerpts(sess *Session) (user, assistant string) {
 // or a goal continuation.
 func cleanExcerpt(content string, limit int) string {
 	text := strings.TrimSpace(textutil.StripInjectedBlocks(content))
-	if text == "" || strings.HasPrefix(text, "[system note]") || strings.HasPrefix(text, "[goal continuation]") {
+	if text == "" || strings.HasPrefix(text, "[system note]") || strings.HasPrefix(text, "[goal continuation]") || strings.HasPrefix(text, "<standing-context") {
 		return ""
 	}
 	text = strings.Join(strings.Fields(redact.SecretsInText(text)), " ")

@@ -153,7 +153,7 @@ var injectedBlockTags = []string{"hot-delta", "recent-sessions", "related-memory
 // message was harness furniture, not a user turn.
 func realUserText(content string) string {
 	text := strings.TrimSpace(content)
-	if strings.HasPrefix(text, "[system note]") {
+	if strings.HasPrefix(text, "[system note]") || strings.HasPrefix(text, "<standing-context") {
 		return ""
 	}
 	for {

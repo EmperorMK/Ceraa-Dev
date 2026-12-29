@@ -217,6 +217,16 @@ func selectMessageUnitsWithStubs(messages []sessionstore.Message, budgetBytes, h
 			flush()
 			continue
 		}
+		if message.StandingKind != "" {
+			// Standing context (date, goal, follow-through, state) is
+			// append-only history between folds, but a fold drops every
+			// copy: neither summarized nor retained. The next step
+			// re-appends the current blocks fresh behind the checkpoint,
+			// so superseded copies cannot bloat the retained tail or
+			// argue with the current one.
+			flush()
+			continue
+		}
 		switch {
 		case message.Role == llm.RoleTool && len(current) > 0 &&
 			(outstanding[message.ToolCallID] || current[0].Role == llm.RoleAssistant):
@@ -505,7 +515,7 @@ func cappedUserMessages(messages []sessionstore.Message, start, end int) []sessi
 	var out []sessionstore.Message
 	for i := start; i < end && i < len(messages); i++ {
 		message := messages[i]
-		if message.Role != llm.RoleUser || isSyntheticUserMessage(message.Content) {
+		if message.Role != llm.RoleUser || message.StandingKind != "" || isSyntheticUserMessage(message.Content) {
 			continue
 		}
 		content := message.Content
@@ -1783,6 +1793,9 @@ func (c *Compactor) compact(ctx context.Context, sess *sessionstore.Session) (bo
 	}
 	candidateBytes := 0
 	for _, message := range candidate {
+		if message.StandingKind != "" {
+			continue
+		}
 		candidateBytes += storedBytes(message)
 	}
 	hardCapBytes := float64(keepTokens * 4)
@@ -1830,7 +1843,7 @@ func (c *Compactor) compact(ctx context.Context, sess *sessionstore.Session) (bo
 	end := offset
 	next := 0
 	for i, message := range candidate {
-		if message.Compaction != nil || message.Role == llm.RoleSystem {
+		if message.Compaction != nil || message.Role == llm.RoleSystem || message.StandingKind != "" {
 			continue
 		}
 		if next < len(foldMessages) {
@@ -2029,6 +2042,31 @@ func (c *Compactor) compact(ctx context.Context, sess *sessionstore.Session) (bo
 	return true, nil
 }
 
+// dropSupersededStanding keeps only the newest standing context
+// block of each kind. A checkpoint fold drops every copy (the next
+// step re-appends current blocks fresh); a stub-only fold writes no
+// checkpoint, so it keeps the newest copy of each kind and drops
+// the superseded ones that would otherwise ride forever.
+func dropSupersededStanding(messages []sessionstore.Message) []sessionstore.Message {
+	newest := map[string]int{}
+	for i, message := range messages {
+		if message.StandingKind != "" {
+			newest[message.StandingKind] = i
+		}
+	}
+	if len(newest) == 0 {
+		return messages
+	}
+	kept := messages[:0:0]
+	for i, message := range messages {
+		if message.StandingKind != "" && newest[message.StandingKind] != i {
+			continue
+		}
+		kept = append(kept, message)
+	}
+	return kept
+}
+
 // applyStubOnlyFold applies outcome stubs when the retained tail alone
 // broke the hard cap and no head history exists to summarize. Stubs
 // replace their originals in place, matched by call id and exact
@@ -2054,10 +2092,10 @@ func (c *Compactor) applyStubOnlyFold(sess *sessionstore.Session, stubbed []stub
 		}
 		originals = append(originals, pair.original)
 	}
-	sess.Messages = messages
+	sess.Messages = dropSupersededStanding(messages)
 	sess.PrefixRewrites++
 	stats := memoryStats(sess, len(sess.Messages))
-	stats.MessagesAfter = len(messages)
+	stats.MessagesAfter = len(sess.Messages)
 	c.storeMemory(sess.ID, MemoryEntry{
 		Kind:    MemoryFold,
 		Privacy: c.entryPrivacy(sess),

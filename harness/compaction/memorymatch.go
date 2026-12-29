@@ -349,7 +349,7 @@ func discardedExtract(msgs []sessionstore.Message) string {
 		switch {
 		case msg.Role == llm.RoleUser:
 			text := strings.TrimSpace(textutil.StripInjectedBlocks(msg.Content))
-			if text == "" || strings.HasPrefix(text, "[system note]") {
+			if text == "" || msg.StandingKind != "" || strings.HasPrefix(text, "[system note]") {
 				continue
 			}
 			add(text, discardedTurnMax)
