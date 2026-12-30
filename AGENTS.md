@@ -3,7 +3,7 @@
 ## Module
 
 - Module name: `ceraa` (short, no `github.com/...` prefix)
-- Internal imports use `ceraa/internal/...`, not `gitlab.com/emperormk01/ceraa/...`
+- Internal imports use `ceraa/internal/...`, not `gitlab.com/EmperorMK/ceraa/...`
 - Keep the GitLab path only in the README clone URL, not in Go imports
 - `CERAA_*` is the only supported env prefix, `~/.config/ceraa` the only data
   directory, and `ceraa` the only name anywhere. There is no compatibility
@@ -159,19 +159,19 @@ this recipe first, not for a smaller package set.
   tag that was not published on EmperorMK/Ceraa-Dev is not a release as far
   as an installed copy is concerned.
 - **Ceraa is not open source. The source stays private, permanently.**
-  `emperormk01/ceraa` on GitLab holds the source and is never published. The only
+  `EmperorMK/ceraa` on GitLab holds the source and is never published. The only
   thing that leaves this machine is the set of built release artifacts, and they
   go to the **EmperorMK/Ceraa-Dev** GitHub release. Never publish source, never make the source repo public,
   and never attach source, a tarball of the tree, or a diff to a release.
 - **Markdown files go to the private repo only.** No `*.md` file is ever
   pushed to EmperorMK/Ceraa-Dev: not AGENTS.md, not docs, not READMEs. The public
   repo carries code and release artifacts; prose about how the system is built,
-  run, and released stays on `emperormk01/ceraa`. A commit touching a `.md`
+  run, and released stays on `EmperorMK/ceraa`. A commit touching a `.md`
   file is pushed to `origin` and never to `auxlo`, and before any push to the
   public branch, `git diff --name-only` against it is checked for `.md` files.
   (Oct 2026: a rule commit was pushed public and had to be backed out with a
   forced update. That is the incident this rule exists to prevent.)
-- **CI on `emperormk01/ceraa` is disabled on purpose, because Actions minutes
+- **CI on `EmperorMK/ceraa` is disabled on purpose, because Actions minutes
   cost money.** The workflow file `.github/workflows/ci.yml` is kept in the repo
   but the workflow is `disabled_manually`. Do not suggest re-enabling it, do not
   offer it as a safety net, and do not treat its absence as a problem to fix.
@@ -280,11 +280,11 @@ this recipe first, not for a smaller package set.
   not enough to push `ci.yml`.
 - Fix it with `gh auth refresh -h github.com -s workflow`, then approve the
   device code as the account `gh` is already logged in as. Here that is
-  `emperormk01`, and the device page also offers `Auxlo-xyz`: pick
-  `emperormk01`. The refresh mints a token for whichever account approves, so
+  `EmperorMK`, and the device page also offers `Auxlo-xyz`: pick
+  `EmperorMK`. The refresh mints a token for whichever account approves, so
   approving as `Auxlo-xyz` returns a token for a different account and either
-  replaces the active login or is rejected as a mismatch. `emperormk01` is the
-  one account that can already push to both `emperormk01/ceraa` and
+  replaces the active login or is rejected as a mismatch. `EmperorMK` is the
+  one account that can already push to both `EmperorMK/ceraa` and
   `EmperorMK/Ceraa-Dev`, so it is the one to refresh.
 - Confirm `gh auth status` lists `workflow` before retrying the push. The scope
   belongs to the token, so it does not survive a re-login or a move to another

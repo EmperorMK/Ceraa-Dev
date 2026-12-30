@@ -1629,11 +1629,11 @@ requires a human at a browser precisely so no agent can self-authorize. A PAT
 pasted into chat lands in the session log, which the device flow avoids.
 
 **The active `gh` account is Auxlo-xyz now, and that is a trap.** Pushing to the
-private repo needs `--user emperormk01` on the token, or the remote 404s because
+private repo needs `--user EmperorMK` on the token, or the remote 404s because
 the active account cannot see it. This cost a confusing failure once and will
 cost it again:
 
-    GH_TOKEN=$(gh auth token --user emperormk01) \
+    GH_TOKEN=$(gh auth token --user EmperorMK) \
       git -c credential.helper='!gh auth git-credential' push origin main
 
 ## 27. A version that never moves is worse than no version

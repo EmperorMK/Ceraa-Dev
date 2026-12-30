@@ -13,11 +13,11 @@ package build
 
 const (
 	// Owner is the copyright holder.
-	Owner = "emperormk01"
+	Owner = "EmperorMK"
 
 	// Notice includes the required attribution. The complete license text is
 	// distributed separately in LICENSE and referenced by the CLI.
-	Notice = "Required Notice: Copyright " + Owner + " (https://gitlab.com/emperormk01/ceraa)\nPolyForm Noncommercial License 1.0.0"
+	Notice = "Required Notice: Copyright " + Owner + " (https://gitlab.com/EmperorMK/ceraa)\nPolyForm Noncommercial License 1.0.0"
 
 	// LicenseURL points at the terms.
 	LicenseURL = "See the LICENSE file distributed with this software."

@@ -43,7 +43,7 @@ A native port is blocked on the storage engine (faze is Rust over POSIX file API
 
 `ceraa-darwin-amd64` and `ceraa-darwin-arm64` binaries ship, and both the installer and `ceraa update` handle them. Two pieces are linux/amd64 only, so a plain install on a Mac is incomplete:
 
-- `libfaze_cdylib.so`, the storage engine. Until a macOS build is published, build the cdylib from the [faze](https://gitlab.com/emperormk01/faze) repo on the Mac (`cargo build --release -p faze_cdylib`) and point `CERAA_FAZE_SO` at the resulting `libfaze_cdylib.dylib`. The engine already carries macOS-specific code, but this route is untested from our side.
+- `libfaze_cdylib.so`, the storage engine. Until a macOS build is published, build the cdylib from the [faze](https://gitlab.com/EmperorMK/faze) repo on the Mac (`cargo build --release -p faze_cdylib`) and point `CERAA_FAZE_SO` at the resulting `libfaze_cdylib.dylib`. The engine already carries macOS-specific code, but this route is untested from our side.
 - the `ocellus` and `anomis` companion CLIs; the installer skips them with a note.
 
 Everything else - the Telegram bridge, the harness and the CLI - runs from the darwin binary once the storage library is in place.

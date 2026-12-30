@@ -1,6 +1,6 @@
 // Package sessiondb owns Ceraa's single session database.
 //
-// One faze instance (the public gitlab.com/emperormk01/faze package) holds every channel's
+// One faze instance (the public gitlab.com/EmperorMK/faze package) holds every channel's
 // session state under namespaced keys:
 //
 //	tg\x00<name>             Telegram state (the MTProto session blob)

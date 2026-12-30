@@ -1,6 +1,6 @@
 // Package fazeffi is Ceraa's binding for the faze engine, driven through the
 // faze-cdylib C ABI (the fz_* exports) instead of the Go module. It mirrors
-// the surface Ceraa uses from gitlab.com/emperormk01/faze: Open with optional
+// the surface Ceraa uses from gitlab.com/EmperorMK/faze: Open with optional
 // at-rest encryption, a DB with Get/Put/Delete/Keys/Scan/Close, buffered
 // transactions, and ErrNotFound. The cdylib ships as libfaze_cdylib.so next
 // to the binary; Load resolves it from CERAA_FAZE_SO, the executable's

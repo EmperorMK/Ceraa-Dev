@@ -217,7 +217,7 @@ func TestSecretsInTextKeepsStructure(t *testing.T) {
 		t.Fatalf("unrelated args were touched: %s", scrubbed)
 	}
 
-	url := "https://oauth2:$GITLAB_TOKEN@gitlab.com/emperormk01/ceraa.git"
+	url := "https://oauth2:$GITLAB_TOKEN@gitlab.com/EmperorMK/ceraa.git"
 	if got := SecretsInText(url); got != url {
 		t.Fatalf("a shell variable reference was masked: %s", got)
 	}
